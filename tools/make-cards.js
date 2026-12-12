@@ -34,21 +34,21 @@ const W = 1200, PAD = 64, R = 12, INNER = W - PAD * 2;
 const themes = {
   dark: {
     bg: '#0d1117', border: '#30363d', primary: '#e6edf3', body: '#b1bac4', secondary: '#8b949e',
-    dots: '#3d444d', dotsOpacity: 0.9, accent: '#f0883e',
+    panel: '#151b23', faint: '#656c76', accent: '#f0883e',
   },
   light: {
     bg: '#ffffff', border: '#d0d7de', primary: '#1f2328', body: '#424a53', secondary: '#656d76',
-    dots: '#c8d0d8', dotsOpacity: 1, accent: '#bc4c00',
+    panel: '#f6f8fa', faint: '#8c959f', accent: '#bc4c00',
   },
 };
 
 // Everything a reader sees is in this object. README.md repeats it as alt text.
 const copy = {
   banner: {
-    kicker: 'SOFTWARE DEVELOPER  ·  CORNWALL, UK',
     name: 'Daniel Rea',
-    bio: 'I build products.',
-    stack: 'TypeScript  ·  Python  ·  C#  ·  Java  ·  React  ·  Node.js  ·  PostgreSQL',
+    tagline: 'Quant & AI',
+    // Highest level first, down to the metal.
+    languages: ['TypeScript', 'Python', 'C#', 'Java', 'C++', 'Assembly'],
   },
   about: {
     kicker: 'ABOUT',
@@ -185,15 +185,15 @@ function icon(name, x, y, size, color, className = '') {
 
 // ---- card frame ---------------------------------------------------------
 
-// Only the animated classes are listed: a blanket rule would also lift the
-// sparkline's soft end ring and the dot grid to full opacity.
+// Only the animated classes are listed, so nothing static is touched.
 const REDUCED_MOTION = `
     @media (prefers-reduced-motion: reduce) {
-      .rule, .spark, .ic path { animation: none; stroke-dashoffset: 0; }
-      .end, .ic .dot, .badge { animation: none; opacity: 1; }
+      .ic path { animation: none; stroke-dashoffset: 0; }
+      .ic .dot, .badge { animation: none; opacity: 1; }
+      .ch, .by { animation: none; }
     }`;
 
-function frame({ H, c, title, desc, defs = '', css = '', under = '', body }) {
+function frame({ H, c, title, desc, defs = '', css = '', under = '', body, bg = c.bg, border = true }) {
   const glyphs = [...glyphDefs].map(([id, d]) => `<path id="${id}" d="${d}"/>`).join('\n    ');
   glyphDefs = new Map(); // the next card starts its own table
   return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${W} ${H}" width="${W}" height="${H}" role="img" aria-labelledby="t d">
@@ -204,10 +204,10 @@ function frame({ H, c, title, desc, defs = '', css = '', under = '', body }) {
     ${glyphs}
   </defs>
   <g clip-path="url(#card)">
-    <rect x="0" y="0" width="${W}" height="${H}" fill="${c.bg}"/>${under}
+    <rect x="0" y="0" width="${W}" height="${H}" fill="${bg}"/>${under}
   </g>
-${body}
-  <rect x="0.5" y="0.5" width="${W - 1}" height="${H - 1}" rx="${R}" fill="none" stroke="${c.border}"/>
+${body}${border ? `
+  <rect x="0.5" y="0.5" width="${W - 1}" height="${H - 1}" rx="${R}" fill="none" stroke="${c.border}"/>` : ''}
 </svg>
 `;
 }
@@ -218,70 +218,73 @@ function rule(c, y, x1 = PAD, x2 = W - PAD) {
 
 // ---- the banner ---------------------------------------------------------
 
-// Sparkline, top right. Abstract, but it is the shape of the work:
-// a time series read against its neighbours (Regen Radar) and price signals (WorthScout).
-const spark = [
-  [828, 146], [866, 128], [904, 136], [942, 104], [980, 114],
-  [1018, 86], [1056, 96], [1096, 64], [1136, 72],
-];
-const sparkD = spark.map(([x, y], i) => `${i ? 'L' : 'M'}${x} ${y}`).join(' ');
-const sparkLen = Math.ceil(spark.reduce((acc, p, i) => (i ? acc + Math.hypot(p[0] - spark[i - 1][0], p[1] - spark[i - 1][1]) : 0), 0));
-const [endX, endY] = spark[spark.length - 1];
-
+// Three things and nothing else: the name, a tagline, the languages.
+// The name is set in a monospace so every letter owns one cell, with the byte
+// that stores it underneath: a row from a hex dump. The trailing 00 is the
+// terminator a C string carries.
+//
+// The panel is GitHub's own code-block surface rather than the page colour,
+// and it is opaque: <picture> follows the operating system's colour scheme,
+// not the GitHub theme, so a transparent banner can land on the wrong page.
 function banner(c) {
   const b = copy.banner;
-  const bio = wrap(style.body.font, b.bio, 24, INNER);
-  if (bio.length > 2) throw new Error(`banner bio wraps to ${bio.length} lines; two is the most the card holds`);
-  fits('banner kicker', style.kicker.font, b.kicker, style.kicker.size, style.kicker.opts);
-  fits('banner stack', style.stack.font, b.stack, style.stack.size, style.stack.opts);
+  const X = 52, RIGHT = W - X;
+  const NAME = 100, HEX = 21, TAG = 26, STACK = 22, STACK_GAP = 34;
+  const NAME_Y = 118, HEX_Y = NAME_Y + 43, ROW_Y = HEX_Y + 66;
+  const H = ROW_Y + 46;
 
-  const KICKER_Y = 72, NAME_Y = 154, BIO_Y = 202, BIO_LH = 33;
-  const RULE_Y = BIO_Y + (bio.length - 1) * BIO_LH + 30;
-  const STACK_Y = RULE_Y + 31;
-  const H = STACK_Y + 37;
-  const ruleLen = 120;
+  const chars = [...b.name];
+  if (chars.some((ch) => ch.charCodeAt(0) > 0x7e)) throw new Error('banner name must be plain ASCII: one byte per letter');
+  const bytes = chars.map((ch) => ch.charCodeAt(0).toString(16).padStart(2, '0')).concat('00');
+  const cell = width(F.monoMed, 'n', NAME, { kerning: false });
+  const x0 = X - F.monoMed.charToGlyph(chars[0]).leftSideBearing * NAME / F.monoMed.unitsPerEm;
+  if (x0 + cell * bytes.length > RIGHT) throw new Error('banner name is too long for the card');
 
+  // One moment of motion: the bytes are read left to right, and each letter
+  // lands a beat after its byte, in the accent, then settles.
+  const STEP = 0.055, T0 = 0.15, LAG = 0.22;
   const css = `
-    .rule { stroke-dasharray: ${ruleLen}; stroke-dashoffset: ${ruleLen}; animation: draw 0.9s cubic-bezier(0.2, 0.7, 0.2, 1) 0.15s forwards; }
-    .spark { stroke-dasharray: ${sparkLen}; stroke-dashoffset: ${sparkLen}; animation: draw 1.6s cubic-bezier(0.3, 0.6, 0.2, 1) 0.3s forwards; }
-    .end { opacity: 0; animation: fade 0.4s ease-out 1.75s forwards; }
-    @keyframes draw { to { stroke-dashoffset: 0; } }
-    @keyframes fade { to { opacity: 1; } }`;
-  const defs = `
-    <pattern id="dots" width="24" height="24" patternUnits="userSpaceOnUse">
-      <circle cx="12" cy="12" r="1.4" fill="${c.dots}" opacity="${c.dotsOpacity}"/>
-    </pattern>
-    <linearGradient id="fade" x1="0" y1="0" x2="1" y2="0">
-      <stop offset="0.42" stop-color="#fff" stop-opacity="0"/>
-      <stop offset="0.72" stop-color="#fff" stop-opacity="0.55"/>
-      <stop offset="1" stop-color="#fff" stop-opacity="1"/>
-    </linearGradient>
-    <mask id="dotmask"><rect x="0" y="0" width="${W}" height="${H}" fill="url(#fade)"/></mask>`;
-  const under = `
-    <rect x="0" y="0" width="${W}" height="${H}" fill="url(#dots)" mask="url(#dotmask)"/>`;
+    .by { animation: byte 0.25s ease-out backwards; }
+    .ch { animation: decode 0.7s ease-out backwards; }
+    ${bytes.map((_, i) => `.b${i} { animation-delay: ${(T0 + i * STEP).toFixed(3)}s; } .c${i} { animation-delay: ${(T0 + LAG + i * STEP).toFixed(3)}s; }`).join('\n    ')}
+    @keyframes byte { from { opacity: 0; } }
+    @keyframes decode { 0% { opacity: 0; fill: ${c.accent}; } 25% { opacity: 1; fill: ${c.accent}; } }`;
+
+  const letters = chars.map((ch, i) => (ch === ' ' ? '' :
+    `  <g class="ch c${i}" fill="${c.primary}">${text(F.monoMed, ch, x0 + cell * i, NAME_Y, NAME, 'inherit', { kerning: false })}</g>`)).filter(Boolean);
+  const hex = bytes.map((h, i) => {
+    const hx = x0 + cell * (i + 0.5) - width(F.mono, h, HEX) / 2;
+    return `  <g class="by b${i}">${text(F.mono, h, hx, HEX_Y, HEX, i < chars.length ? c.accent : c.faint)}</g>`;
+  });
+
+  // Tagline on the left, languages flush right, one shared baseline.
+  const langWidth = b.languages.reduce((acc, item) => acc + width(F.mono, item, STACK), 0) + STACK_GAP * (b.languages.length - 1);
+  if (width(F.reg, b.tagline, TAG) + 80 + langWidth > RIGHT - X) throw new Error('banner tagline and languages do not fit on one row');
+  let lx = RIGHT - langWidth;
+  const languages = b.languages.map((item) => {
+    const out = '  ' + text(F.mono, item, lx, ROW_Y, STACK, c.secondary);
+    lx += width(F.mono, item, STACK) + STACK_GAP;
+    return out;
+  });
 
   const body = [
-    `  <path class="spark" d="${sparkD}" fill="none" stroke="${c.accent}" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"/>`,
-    `  <g class="end"><circle cx="${endX}" cy="${endY}" r="9" fill="${c.accent}" opacity="0.18"/><circle cx="${endX}" cy="${endY}" r="4" fill="${c.accent}"/></g>`,
-    '  ' + text(style.kicker.font, b.kicker, PAD, KICKER_Y, style.kicker.size, c.accent, style.kicker.opts),
-    '  ' + text(F.semi, b.name, PAD - 4, NAME_Y, 78, c.primary),
-    ...bio.map((line, i) => '  ' + text(style.body.font, line, PAD, BIO_Y + i * BIO_LH, 24, c.body)),
-    rule(c, RULE_Y),
-    `  <line class="rule" x1="${PAD}" y1="${RULE_Y}" x2="${PAD + ruleLen}" y2="${RULE_Y}" stroke="${c.accent}" stroke-width="2"/>`,
-    '  ' + text(style.stack.font, b.stack, PAD, STACK_Y, style.stack.size, c.secondary, style.stack.opts),
+    ...letters,
+    ...hex,
+    '  ' + text(F.reg, b.tagline, X, ROW_Y, TAG, c.primary),
+    ...languages,
   ].join('\n');
 
   return frame({
-    H, c, css, defs, under, body,
+    H, c, css, body, bg: c.panel, border: false,
     title: b.name,
-    desc: `${plain(b.kicker)}. ${b.bio} ${plain(b.stack)}.`,
+    desc: `${b.tagline}. Languages: ${b.languages.join(', ')}.`,
   });
 }
 
 // ---- the About card -----------------------------------------------------
 
 // A kicker, one grey datum and prose on a shorter measure. Nothing moves:
-// the page's motion budget is the sparkline and the project icons.
+// the page's motion budget is the banner's bytes and the project icons.
 function about(c) {
   const a = copy.about;
   const MEASURE = 840;
